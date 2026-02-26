@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Galaxy Simulation</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            background: #000;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        
+        canvas {
+            display: block;
+            background: radial-gradient(ellipse at center, #0a0a2a 0%, #000000 70%);
+        }
+        
+        .controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px;
+            border-radius: 10px;
+            border: 1px solid rgba(100, 200, 255, 0.3);
+        }
+        
+        .controls h1 {
+            font-size: 18px;
+            margin-bottom: 10px;
+            color: #6ec5ff;
+            text-shadow: 0 0 10px rgba(110, 197, 255, 0.5);
+        }
+        
+        .controls p {
+            font-size: 12px;
+            color: #aaa;
+            margin: 5px 0;
+        }
+        
+        .stats {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            color: #fff;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px 15px;
+            border-radius: 10px;
+            font-size: 12px;
+            border: 1px solid rgba(100, 200, 255, 0.3);
+        }
+    </style>
+</head>
+<body>
+    <canvas id="galaxyCanvas"></canvas>
+    
+    <div class="controls">
+        <h1>🌌 Galaxy Simulation</h1>
+        <p>• Move mouse to shift view</p>
+        <p>• Click to spawn new stars</p>
+        <p>• Scroll to zoom</p>
+    </div>
+    
+    <div class="stats">
+        <span id="starCount">Stars: 0</span> | 
+        <span id="fps">FPS: 60</span>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('galaxyCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        
+        const centerX = canvas.width / 2;
+        const centerY = canvas.height / 2;
+        
+        // Galaxy parameters
+        const GALAXY_ARMS = 3;
+        const STARS_PER_ARM = 400;
+        const GALAXY_RADIUS = Math.min(canvas.width, canvas.height) * 0.4;
+        
+        let stars = [];
+        let mouseX = centerX;
+        let mouseY = centerY;
+        let zoom = 1;
+        let offsetX = 0;
+        let offsetY = 0;
+        
+        class Star {
+            constructor(angle, radius, armIndex) {
+                this.angle = angle;
+                this.radius = radius;
+                this.armIndex = armIndex;
+                this.originalRadius = radius;
+                
+                // Spiral offset
+                const spiralOffset = (armIndex / GALAXY_ARMS) * Math.PI * 2;
+                this.angle += spiralOffset;
+                
+                // Random variations
+                this.radius += (Math.random() - 0.5) * 30;
+                this.angle += (Math.random() - 0.5) * 0.5;
+                
+                // Star properties
+                this.size = Math.random() * 2 + 0.5;
+                this.brightness = Math.random() * 0.5 + 0.5;
+                this.twinkle = Math.random() * Math.PI * 2;
+                this.twinkleSpeed = Math.random() * 0.02 + 0.01;
+                
+                // Color based on distance from center
+                const colors = [
+                    { r: 255, g: 200, b: 150 }, // Yellow-white (center)
+                    { r: 200, g: 220, b: 255 }, // Blue-white
+                    { r: 255, g: 180, b: 180 }, // Reddish
+                    { r: 180, g: 200, b: 255 }  // Blue
+                ];
+                const colorIndex = Math.floor(Math.random() * colors.length);
+                this.color = colors[colorIndex];
+                
+                // Orbital speed (inner stars faster)
+                this.speed = (1 / Math.sqrt(this.radius + 10)) * 0.3;
+            }
+            
+            update() {
+                // Orbit around center
+                this.angle += this.speed;
+                
+                // Twinkle effect
+                this.twinkle += this.twinkleSpeed;
+            }
+            
+            draw(ctx, centerX, centerY) {
+                const x = centerX + Math.cos(this.angle) * this.radius * zoom + offsetX;
+                const y = centerY + Math.sin(this.angle) * this.radius * zoom + offsetY;
+                
+                // Skip if off screen
+                if (x < -10 || x > canvas.width + 10 || y < -10 || y > canvas.height + 10) return;
+                
+                // Twinkle
+                const twinkleBrightness = this.brightness + Math.sin(this.twinkle) * 0.2;
+                const alpha = Math.max(0.3, Math.min(1, twinkleBrightness));
+                
+                // Draw star
+                ctx.beginPath();
+                ctx.arc(x, y, this.size * zoom, 0, Math.PI * 2);
+                ctx.fillStyle = `rgba(${this.color.r}, ${this.color.g}, ${this.color.b}, ${alpha})`;
+                ctx.fill();
+                
+                // Glow effect for larger stars
+                if (this.size > 1.5 && zoom > 0.5) {
+                    ctx.beginPath();
+                    ctx.arc(x, y, this.size * zoom * 3, 0, Math.PI * 2);
+                    const gradient = ctx.createRadialGradient(x, y, 0, x, y, this.size * zoom * 3);
+                    gradient.addColorStop(0, `rgba(${this.color.r}, ${this.color.g}, ${this.color.b}, ${alpha * 0.3})`);
+                    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                    ctx.fillStyle = gradient;
+                    ctx.fill();
+                }
+            }
+        }
+        
+        // Initialize galaxy
+        function initGalaxy() {
+            stars = [];
+            
+            // Create spiral arms
+            for (let arm = 0; arm < GALAXY_ARMS; arm++) {
+                for (let i = 0; i < STARS_PER_ARM; i++) {
+                    const radius = (i / STARS_PER_ARM) * GALAXY_RADIUS;
+                    const angle = (i / STARS_PER_ARM) * Math.PI * 4; // 2 full rotations
+                    stars.push(new Star(angle, radius, arm));
+                }
+            }
+            
+            // Add background stars
+            for (let i = 0; i < 200; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const radius = GALAXY_RADIUS + Math.random() * 200;
+                const star = new Star(angle, radius, Math.floor(Math.random() * GALAXY_ARMS));
+                star.size *= 0.5;
+                star.speed *= 0.3;
+                stars.push(star);
+            }
+            
+            updateStats();
+        }
+        
+        // Draw black hole at center
+        function drawBlackHole(ctx, x, y) {
+            const size = 15 * zoom;
+            
+            // Event horizon
+            ctx.beginPath();
+            ctx.arc(x, y, size, 0, Math.PI * 2);
+            ctx.fillStyle = '#000';
+            ctx.fill();
+            
+            // Accretion disk glow
+            const gradient = ctx.createRadialGradient(x, y, size, x, y, size * 4);
+            gradient.addColorStop(0, 'rgba(255, 150, 50, 0.8)');
+            gradient.addColorStop(0.3, 'rgba(255, 100, 100, 0.4)');
+            gradient.addColorStop(1, 'rgba(100, 50, 200, 0)');
+            
+            ctx.beginPath();
+            ctx.arc(x, y, size * 4, 0, Math.PI * 2);
+            ctx.fillStyle = gradient;
+            ctx.fill();
+        }
+        
+        // Animation loop
+        let lastTime = 0;
+        let frameCount = 0;
+        let fps = 60;
+        
+        function animate(currentTime) {
+            // Clear canvas
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // FPS calculation
+            frameCount++;
+            if (currentTime - lastTime >= 1000) {
+                fps = frameCount;
+                frameCount = 0;
+                lastTime = currentTime;
+                document.getElementById('fps').textContent = `FPS: ${fps}`;
+            }
+            
+            // Draw black hole
+            drawBlackHole(ctx, centerX + offsetX, centerY + offsetY);
+            
+            // Update and draw stars
+            stars.forEach(star => {
+                star.update();
+                star.draw(ctx, centerX, centerY);
+            });
+            
+            requestAnimationFrame(animate);
+        }
+        
+        function updateStats() {
+            document.getElementById('starCount').textContent = `Stars: ${stars.length}`;
+        }
+        
+        // Mouse interaction
+        canvas.addEventListener('mousemove', (e) => {
+            const dx = e.clientX - centerX;
+            const dy = e.clientY - centerY;
+            offsetX = dx * 0.1;
+            offsetY = dy * 0.1;
+        });
+        
+        canvas.addEventListener('click', (e) => {
+            // Spawn new stars at click position
+            const clickX = e.clientX;
+            const clickY = e.clientY;
+            const relX = clickX - centerX - offsetX;
+            const relY = clickY - centerY - offsetY;
+            const clickRadius = Math.sqrt(relX * relX + relY * relY) / zoom;
+            const clickAngle = Math.atan2(relY, relX);
+            
+            for (let i = 0; i < 10; i++) {
+                const star = new Star(
+                    clickAngle + (Math.random() - 0.5),
+                    clickRadius + (Math.random() - 0.5) * 50,
+                    Math.floor(Math.random() * GALAXY_ARMS)
+                );
+                stars.push(star);
+            }
+            updateStats();
+        });
+        
+        canvas.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            zoom *= e.deltaY > 0 ? 0.9 : 1.1;
+            zoom = Math.max(0.3, Math.min(3, zoom));
+        });
+        
+        // Resize handler
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+        
+        // Start
+        initGalaxy();
+        animate(0);
+    </script>
+</body>
+</html>
